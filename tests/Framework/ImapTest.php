@@ -418,4 +418,106 @@ class ImapTest extends TestCase
             ],
         ];
     }
+
+    /**
+     * Part disposition taken from the MIME headers when BODYSTRUCTURE has no extension data
+     * (e.g. GreenMail for parts of a message/rfc822 part)
+     */
+    public function test_structure_part_disposition_from_mime_headers()
+    {
+        $envelope = '(NIL "Lines" ((NIL NIL "a" "example.org")) ((NIL NIL "a" "example.org"))'
+            . ' ((NIL NIL "a" "example.org")) NIL NIL NIL NIL NIL)';
+        $str = '(("text" "plain" ("charset" "us-ascii") NIL NIL "7bit" 27 1 NIL NIL NIL)'
+            . '("MESSAGE" "RFC822" ("name" "Lines.eml") NIL NIL "8bit" 1533 ' . $envelope
+                . ' (("text" "plain" ("charset" "utf-8") NIL NIL "7bit" 197 8)'
+                . '("text" "plain" ("name" "lines.txt") NIL NIL "base64" 167 7)'
+                . '("text" "plain" ("name" "lines_lf.txt") NIL NIL "base64" 169 7)'
+                . '("text" "plain" ("name" "notes.txt") NIL NIL "7bit" 10 1 NIL ("inline" ("filename" "notes.txt")) NIL) "mixed")'
+                . ' 52 NIL ("attachment" ("filename" "Lines.eml")) NIL)'
+            . ' "mixed" ("boundary" "b") NIL NIL)';
+
+        $headers = [
+            '2.2' => "Content-Transfer-Encoding: base64\r\nContent-Type: text/plain;\r\n name=lines.txt\r\n"
+                . "Content-Disposition: attachment;\r\n filename=lines.txt;\r\n size=13",
+            '2.3' => "Content-Transfer-Encoding: base64\r\nContent-Type: text/plain; name=lines_lf.txt\r\n"
+                . 'Content-Disposition: ATTACHMENT; filename="lines lf.txt"',
+            // BODYSTRUCTURE disposition wins over the headers
+            '2.4' => "Content-Type: text/plain; name=notes.txt\r\nContent-Disposition: attachment",
+        ];
+
+        $conn = $this->createStub(\rcube_imap_generic::class);
+        $conn->method('fetchMIMEHeaders')->willReturnCallback(
+            static function ($mailbox, $uid, $parts) use ($headers) {
+                return array_intersect_key($headers, array_flip($parts));
+            }
+        );
+
+        $imap = new \rcube_imap();
+        $imap->conn = $conn;
+
+        $result = invokeMethod($imap, 'structure_part', [\rcube_imap_generic::tokenizeResponse($str, 1)]);
+
+        $parts = $result->parts[1]->parts;
+
+        $this->assertSame('2.1', $parts[0]->mime_id);
+        $this->assertSame('', $parts[0]->disposition);
+        $this->assertSame('attachment', $parts[1]->disposition);
+        $this->assertSame(['filename' => 'lines.txt', 'size' => '13'], $parts[1]->d_parameters);
+        $this->assertSame('lines.txt', $parts[1]->filename);
+        $this->assertSame('attachment', $parts[2]->disposition);
+        $this->assertSame(['filename' => 'lines lf.txt'], $parts[2]->d_parameters);
+        $this->assertSame('lines lf.txt', $parts[2]->filename);
+        $this->assertSame('inline', $parts[3]->disposition);
+    }
+
+    /**
+     * Single-part message whose BODYSTRUCTURE lacks the Content-Transfer-Encoding
+     * of the message headers (e.g. Courier-IMAP 6 without a MIME-Version header)
+     *
+     * @dataProvider provide_get_message_header_encoding_cases
+     */
+    #[DataProvider('provide_get_message_header_encoding_cases')]
+    public function test_get_message_header_encoding($structure, $header_encoding, $expected)
+    {
+        $headers = new \rcube_message_header();
+        $headers->uid = 1;
+        $headers->ctype = 'text/plain';
+        $headers->charset = 'utf-8';
+        $headers->encoding = $header_encoding;
+
+        $conn = $this->createStub(\rcube_imap_generic::class);
+        $conn->method('connected')->willReturn(true);
+        $conn->method('fetchHeader')->willReturn($headers);
+        $conn->method('getStructure')->willReturn(\rcube_imap_generic::tokenizeResponse($structure, 1));
+
+        $imap = new \rcube_imap();
+        $imap->conn = $conn;
+
+        $message = $imap->get_message(1, 'INBOX');
+
+        $this->assertSame($expected, $message->structure->encoding);
+        $this->assertSame($expected, $message->structure->headers['content-transfer-encoding']);
+        $this->assertSame('utf-8', $message->structure->charset);
+    }
+
+    /**
+     * Data for test_get_message_header_encoding(): BODYSTRUCTURE, the Content-Transfer-Encoding
+     * header of the message, the expected encoding of the part
+     */
+    public static function provide_get_message_header_encoding_cases(): iterable
+    {
+        $plain = '("text" "plain" NIL NIL NIL "%s" 22 1 NIL NIL NIL)';
+
+        return [
+            'base64 header, 7bit structure' => [sprintf($plain, '7bit'), 'base64', 'base64'],
+            'header in other case and spaces' => [sprintf($plain, '7bit'), ' Quoted-Printable ', 'quoted-printable'],
+            'base64 header, 8bit structure' => [sprintf($plain, '8bit'), 'base64', 'base64'],
+            // header absent or not an encoding that needs decoding: keep the structure
+            'no header' => [sprintf($plain, '7bit'), null, '7bit'],
+            '8bit header' => [sprintf($plain, '7bit'), '8bit', '7bit'],
+            'unknown header' => [sprintf($plain, '7bit'), 'x-uuencode', '7bit'],
+            // the server already reports an encoding that needs decoding: keep it
+            'structure already base64' => [sprintf($plain, 'base64'), 'quoted-printable', 'base64'],
+        ];
+    }
 }

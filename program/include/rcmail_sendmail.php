@@ -643,7 +643,7 @@ class rcmail_sendmail
             return $this->rcmail->encrypt($host);
         }
 
-        if (!preg_match('/[^0-9:.]/', $host)) {
+        if (filter_var($host, \FILTER_VALIDATE_IP) !== false) {
             return "[{$host}]";
         }
 
@@ -1487,7 +1487,7 @@ class rcmail_sendmail
         }
 
         $out = $form_start ? "{$form_start}\n" : '';
-        $out .= $selector->show((int) $sel);
+        $out .= $selector->show($sel);
         $out .= $form_end ? "\n{$form_end}" : '';
 
         return $out;

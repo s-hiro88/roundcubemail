@@ -196,7 +196,7 @@ class rcube_vcard
                 continue;
             }
 
-            foreach ((array) $this->raw[$tag] as $i => $raw) {
+            foreach ((array) $this->raw[$tag] as $raw) {
                 if (is_array($raw)) {
                     $key = $col;
                     $subtype = '';
@@ -289,7 +289,7 @@ class rcube_vcard
         // handle special IM fields as used by Apple
         foreach ($this->immap as $tag => $type) {
             if (!empty($this->raw[$tag])) {
-                foreach ((array) $this->raw[$tag] as $i => $raw) {
+                foreach ((array) $this->raw[$tag] as $raw) {
                     $out['im:' . $type][] = $raw[0];
                 }
             }
@@ -614,7 +614,8 @@ class rcube_vcard
                 '/^item\d*\.X-AB.*$/mi',  // remove cruft like item1.X-AB*
                 '/^[a-z0-9-]+\./mi',      // strip RFC 6350 group prefix, e.g. item1.ADR or HOME.EMAIL becomes ADR/EMAIL
                 '/\n+/',                  // remove empty lines
-                '/^(N:[^;\r\n]*)$/m',     // if N doesn't have any semicolons, add some
+                // if N doesn't have any semicolons (also in the folded lines), add some
+                '/^(N:[^;\r\n]*+(?:\n[ \t][^;\r\n]*+)*+)$/m',
             ],
             [
                 '',
@@ -819,8 +820,7 @@ class rcube_vcard
 
             // convert 2.1-style "EMAIL;internet;home:" to 3.0-style "EMAIL;TYPE=internet;TYPE=home:"
             if (
-                !empty($result['VERSION'])
-                && $result['VERSION'][0] == '2.1'
+                in_array('2.1', $result['VERSION'] ?? [])
                 && preg_match('/^([^;]+);([^:]+)/', $prefix, $regs2)
                 && !preg_match('/^TYPE=/i', $regs2[2])
             ) {

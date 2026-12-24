@@ -597,7 +597,7 @@ class rcmail_output_html extends rcmail_output
 
     /**
      * Send the request output to the client.
-     * This will either parse a skin template.
+     * This will parse a skin template.
      *
      * @param string $templ Template name
      * @param bool   $exit  True if script should terminate (default)
@@ -622,8 +622,8 @@ class rcmail_output_html extends rcmail_output
             $this->write();
         }
 
-        // set output asap
-        ob_flush();
+        // send output asap
+        @ob_flush();
         flush();
 
         if ($exit) {
@@ -1028,7 +1028,6 @@ class rcmail_output_html extends rcmail_output
      */
     protected function file_mod($file)
     {
-        $fs = false;
         $ext = substr($file, strrpos($file, '.') + 1);
 
         // use minified file if exists (not in development mode)
@@ -2290,7 +2289,6 @@ class rcmail_output_html extends rcmail_output
 
         // set autocomplete attribute
         $user_attrib = $autocomplete > 0 ? [] : ['autocomplete' => 'off'];
-        $host_attrib = $autocomplete > 0 ? [] : ['autocomplete' => 'off'];
         $pass_attrib = $autocomplete > 1 ? [] : ['autocomplete' => 'off'];
 
         if ($username_filter && strtolower($username_filter) == 'email') {

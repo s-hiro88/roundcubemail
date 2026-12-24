@@ -213,7 +213,6 @@ class rcube_sieve_script
     {
         $output = '';
         $exts = [];
-        $idx = 0;
 
         if (!empty($this->vars)) {
             if (in_array('variables', (array) $this->supported)) {
@@ -575,7 +574,6 @@ class rcube_sieve_script
 
             if ($script) {
                 $output .= $script . (!empty($tests) ? "}\r\n" : '');
-                $idx++;
             }
         }
 
@@ -741,11 +739,13 @@ class rcube_sieve_script
                 $token = $separator;
             }
 
-            $token = strtolower($token);
+            // a string list is not a valid test name (#10509)
+            $token = is_string($token) ? strtolower($token) : null;
 
             if ($token == 'not') {
                 $not = true;
-                $token = strtolower(array_shift($tokens));
+                $token = array_shift($tokens);
+                $token = is_string($token) ? strtolower($token) : null;
             } else {
                 $not = false;
             }
@@ -1372,11 +1372,9 @@ class rcube_sieve_script
                                 $position = $endl ?: $length;
                             }
 
-                            // skip \n or \r\n
-                            if ($str[$position] == "\n") {
+                            // go to the line break, it is needed below to find a dot on the first line
+                            if ($str[$position] == "\r" && $str[$position + 1] == "\n") {
                                 $position++;
-                            } elseif ($str[$position] == "\r" && $str[$position + 1] == "\n") {
-                                $position += 2;
                             }
 
                             $text = '';
@@ -1405,6 +1403,11 @@ class rcube_sieve_script
 
                             // remove dot-stuffing
                             $text = str_replace("\n..", "\n.", $text);
+
+                            // remove the line break after "text:"
+                            if (isset($text[0]) && $text[0] == "\n") {
+                                $text = substr($text, 1);
+                            }
 
                             $result[] = rtrim($text, "\r\n");
                             $position++;

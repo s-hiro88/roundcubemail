@@ -2003,9 +2003,23 @@ class rcube_imap extends rcube_storage
 
             // ...and charset (there's a case described in #1488968 where invalid content-type
             // results in invalid charset in BODYSTRUCTURE)
-            if (!empty($headers->charset) && $headers->charset != $struct->ctype_parameters['charset']) {
+            if (!empty($headers->charset) && $headers->charset != ($struct->ctype_parameters['charset'] ?? null)) {
                 $struct->charset = $headers->charset;
                 $struct->ctype_parameters['charset'] = $headers->charset;
+            }
+
+            // ...and encoding (e.g. Courier-IMAP 6 reports "7bit" for a message
+            // that has Content-Transfer-Encoding, but no MIME-Version header)
+            if (!empty($headers->encoding)) {
+                $encoding = strtolower(trim($headers->encoding));
+
+                if (
+                    in_array($encoding, ['base64', 'quoted-printable'], true)
+                    && in_array($struct->encoding, ['', '7bit', '8bit', 'binary'], true)
+                ) {
+                    $struct->encoding = $encoding;
+                    $struct->headers['content-transfer-encoding'] = $encoding;
+                }
             }
         }
 
@@ -2192,6 +2206,11 @@ class rcube_imap extends rcube_storage
                 }
             }
         }
+        // BODYSTRUCTURE extension data is optional (e.g. GreenMail does not return it
+        // for parts of a message/rfc822 part), use the part's MIME headers if we have them
+        elseif (is_string($mime_headers) && $mime_headers !== '') {
+            $this->structure_part_disposition($struct, $mime_headers);
+        }
 
         // get message/rfc822's child-parts
         if (isset($part[8]) && is_array($part[8]) && $di != 8) {
@@ -2257,12 +2276,12 @@ class rcube_imap extends rcube_storage
             }
             // multi-part
             else {
-                for ($n = 0; $n < count($part[8]); $n++) {
-                    if (!is_array($part[8][$n])) {
+                for ($p = 0; $p < count($part[8]); $p++) {
+                    if (!is_array($part[8][$p])) {
+                        $struct->real_mimetype = 'multipart/' . strtolower($part[8][$p]);
                         break;
                     }
                 }
-                $struct->real_mimetype = 'multipart/' . strtolower($part[8][$n]);
             }
         }
 
@@ -2276,6 +2295,37 @@ class rcube_imap extends rcube_storage
         $struct->normalize($mime_headers);
 
         return $struct;
+    }
+
+    /**
+     * Set part disposition and its parameters from the Content-Disposition header
+     *
+     * @param rcube_message_part $struct  Message part
+     * @param string             $headers Part's MIME headers
+     */
+    protected function structure_part_disposition($struct, $headers)
+    {
+        $headers = rcube_mime::parse_headers($headers);
+
+        if (empty($headers['content-disposition'])) {
+            return;
+        }
+
+        $tokens = rcube_mime::explode_header_string(';', $headers['content-disposition']);
+        $disposition = strtolower(trim((string) array_shift($tokens)));
+
+        if (!preg_match('/^[a-z0-9!#$&.+^_-]+$/', $disposition)) {
+            return;
+        }
+
+        // RFC2183, Section 2.8 - unrecognized type should be treated as "attachment"
+        $struct->disposition = $disposition === 'inline' ? 'inline' : 'attachment';
+
+        foreach ($tokens as $token) {
+            if (preg_match('/^\s*([^\s=]+)\s*=\s*(.*)$/s', $token, $matches)) {
+                $struct->d_parameters[strtolower($matches[1])] = rcube_mime::unquote(trim($matches[2]));
+            }
+        }
     }
 
     /**
@@ -3516,8 +3566,8 @@ class rcube_imap extends rcube_storage
             return false;
         }
 
-        $folders = $this->get_special_folders(true);
-        $old = isset($this->icache['special-use']) ? (array) $this->icache['special-use'] : [];
+        $this->get_special_folders(true);
+        $old = $this->icache['special-use'] ?? [];
 
         foreach ($specials as $type => $folder) {
             if (in_array($type, rcube_storage::$folder_types)) {
